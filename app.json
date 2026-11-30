@@ -4,22 +4,48 @@
     "slug": "PeekGallery",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/peekgallery-color-icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "backgroundColor": "#200A75",
+        "foregroundImage": "./assets/peekgallery-color-adaptive.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.peekgallery.app"
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/peekgallery-color-icon.png"
+    },
+    "plugins": [
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/peekgallery-color-mark.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#08081C"
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow PeekGallery to access your videos so you can browse them on this device.",
+          "savePhotosPermission": false,
+          "granularPermissions": ["video"]
+        }
+      ],
+      "expo-video",
+      "expo-image",
+      "expo-router"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "d54eee4b-f860-47c3-8e9e-69c4fb952ef3"
+      }
     }
   }
 }
