@@ -11,6 +11,8 @@ import { useScreenActive } from '../../hooks/useScreenActive';
 import { setPlayerSession } from '../../lib/playerSession';
 import { loadFavourites, useFavourites } from '../../lib/favourites';
 
+const thumbnailDwellMs = 180;
+
 function durationLabel(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds || 0));
   const hours = Math.floor(total / 3600);
@@ -156,7 +158,7 @@ export default function FolderScreen() {
               });
               router.push('/player');
             }} style={({ pressed }) => [styles.tile, pressed && styles.pressed]}>
-              <FolderThumbnail id={item.id} uri={item.uri} modified={item.modificationTime} visible={screenActive && visible.has(item.id)} />
+              <FolderThumbnail id={item.id} uri={item.uri} modified={item.modificationTime} visible={screenActive && visible.has(item.id)} loadDelayMs={thumbnailDwellMs} />
               <View style={styles.duration}><Text style={styles.durationText}>{durationLabel(item.duration)}</Text></View>
             </Pressable>
           )}

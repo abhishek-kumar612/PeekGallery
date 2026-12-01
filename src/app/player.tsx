@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import type { Asset } from 'expo-media-library/legacy';
-import { Alert, FlatList, Pressable, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { Alert, FlatList, Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ReelVideo } from '../components/ReelVideo';
@@ -9,6 +9,7 @@ import { Skeleton } from '../components/Skeleton';
 import { VideoInfoModal } from '../components/VideoInfoModal';
 import { useScreenActive } from '../hooks/useScreenActive';
 import { getFolderVideos } from '../lib/media';
+import { limitThumbnailWorkDuringPlayback } from '../lib/thumbnails';
 import { clearPlayerSession, getPlayerSession } from '../lib/playerSession';
 import { toggleFavourite, useFavourites } from '../lib/favourites';
 import { playbackHaptic } from '../lib/playbackHaptics';
@@ -45,6 +46,10 @@ export default function PlayerScreen() {
   const active = useScreenActive();
   const insets = useSafeAreaInsets();
   const initialIndex = useRef(session?.selectedIndex ?? 0).current;
+
+  useEffect(() => {
+    if (Platform.OS === 'android' && session) return limitThumbnailWorkDuringPlayback();
+  }, [session]);
 
   useEffect(() => {
     let mounted = true;
@@ -203,7 +208,7 @@ export default function PlayerScreen() {
           maxToRenderPerBatch={3}
           renderItem={({ item, index }) => <View style={{ height }}>
             {index === current || (active && Math.abs(index - current) === 1)
-              ? <ReelVideo key={item.id} id={item.id} uri={item.uri} modified={item.modificationTime} current={index === current} active={active && index === current} bottomInset={insets.bottom} onPinchingChange={setPinching} isPortrait={item.width > 0 && item.height > item.width} contentFit={playbackFit === 'cover' && item.width > 0 && item.height > item.width ? 'cover' : 'contain'} autoScroll={autoScroll} onToggleAutoScroll={toggleAutoScroll} onPlaybackEnd={() => setFinishedIndex(index)} onReplay={() => setFinishedIndex(null)} />
+              ? <ReelVideo key={item.id} id={item.id} uri={item.uri} modified={item.modificationTime} current={index === current} active={active && index === current} bottomInset={insets.bottom} onPinchingChange={setPinching} isLandscape={item.height > 0 && item.width > item.height} contentFit={playbackFit === 'cover' && item.width > 0 && item.height > item.width ? 'cover' : 'contain'} autoScroll={autoScroll} onToggleAutoScroll={toggleAutoScroll} onPlaybackEnd={() => setFinishedIndex(index)} onReplay={() => setFinishedIndex(null)} />
               : <View style={styles.screen} />}
           </View>}
         />}

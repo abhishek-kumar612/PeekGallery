@@ -3,19 +3,21 @@ import { useEventListener } from 'expo';
 import type { VideoPlayer } from 'expo-video';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
 
-export function PlaybackProgress({ player, bottom }: { player: VideoPlayer; bottom: number }) {
+export function PlaybackProgress({ player, bottom, active }: { player: VideoPlayer; bottom: number; active: boolean }) {
   const progress = useRef(new Animated.Value(0)).current;
   const previous = useRef(0);
 
   useEffect(() => {
+    if (!active) return;
     player.timeUpdateEventInterval = 0.2;
     return () => {
       progress.stopAnimation();
       player.timeUpdateEventInterval = 0;
     };
-  }, [player, progress]);
+  }, [active, player, progress]);
 
   useEventListener(player, 'timeUpdate', ({ currentTime }) => {
+    if (!active) return;
     const duration = player.duration;
     if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(currentTime)) return;
     const value = Math.min(1, Math.max(0, currentTime / duration));
@@ -29,7 +31,7 @@ export function PlaybackProgress({ player, bottom }: { player: VideoPlayer; bott
   });
 
   useEventListener(player, 'playingChange', ({ isPlaying }) => {
-    if (!isPlaying) {
+    if (active && !isPlaying) {
       progress.stopAnimation();
       // The latest timeUpdate is enough here. Reading currentTime blocks on Android's main thread.
       progress.setValue(previous.current);

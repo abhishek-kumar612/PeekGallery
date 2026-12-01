@@ -57,3 +57,18 @@ test('releases a player when its active thumbnail request is cancelled', async (
   assert.deepEqual(releases, [0]);
   assert.equal(queue.getCachedVideoThumbnail('one'), undefined);
 });
+
+test('limits thumbnail decoding during playback and resumes the queue when playback closes', async () => {
+  const { queue, loads, releases } = loadQueue();
+  const restore = queue.limitThumbnailWorkDuringPlayback();
+  const first = queue.getVideoThumbnail('one', 'one');
+  const second = queue.getVideoThumbnail('two', 'two');
+  assert.equal(loads.length, 1);
+
+  restore();
+  assert.equal(loads.length, 2);
+  loads[0]();
+  loads[1]();
+  await Promise.all([first, second]);
+  assert.equal(releases.length, 2);
+});

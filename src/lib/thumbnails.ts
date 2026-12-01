@@ -3,6 +3,7 @@ import { createVideoPlayer, type VideoThumbnail } from 'expo-video';
 const cache = new Map<string, VideoThumbnail>();
 const queue: (() => void)[] = [];
 let active = 0;
+let playbackSessions = 0;
 const MAX_ACTIVE = 2;
 const MAX_CACHED = 120;
 
@@ -16,10 +17,19 @@ export function getCachedVideoThumbnail(key: string): VideoThumbnail | undefined
 }
 
 function runNext() {
-  while (active < MAX_ACTIVE && queue.length) {
+  const limit = playbackSessions > 0 ? 1 : MAX_ACTIVE;
+  while (active < limit && queue.length) {
     active += 1;
     queue.shift()?.();
   }
+}
+
+export function limitThumbnailWorkDuringPlayback(): () => void {
+  playbackSessions += 1;
+  return () => {
+    playbackSessions -= 1;
+    runNext();
+  };
 }
 
 export function getVideoThumbnail(key: string, uri: string, signal?: AbortSignal): Promise<VideoThumbnail> {
@@ -45,6 +55,8 @@ export function getVideoThumbnail(key: string, uri: string, signal?: AbortSignal
           const existing = cache.get(key);
           if (existing) { resolve(existing); return; }
           player = createVideoPlayer(null);
+          // Frame extraction uses the source directly and does not need a playback buffer.
+          player.bufferOptions = { preferredForwardBufferDuration: 0.5, maxBufferBytes: 2 * 1024 * 1024, prioritizeTimeOverSizeThreshold: false };
           await player.replaceAsync(uri);
           if (signal?.aborted) throw new Error('Thumbnail request cancelled');
           const [thumbnail] = await player.generateThumbnailsAsync(0, { maxWidth: 240, maxHeight: 240 });
