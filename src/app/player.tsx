@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import type { Asset } from 'expo-media-library/legacy';
+import { StatusBar } from 'expo-status-bar';
 import { Alert, FlatList, Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ReelVideo } from '../components/ReelVideo';
+import { usePlaybackPreferences } from '../components/PlaybackPreferences';
 import { Skeleton } from '../components/Skeleton';
 import { VideoInfoModal } from '../components/VideoInfoModal';
 import { useScreenActive } from '../hooks/useScreenActive';
@@ -13,9 +15,13 @@ import { limitThumbnailWorkDuringPlayback } from '../lib/thumbnails';
 import { clearPlayerSession, getPlayerSession } from '../lib/playerSession';
 import { toggleFavourite, useFavourites } from '../lib/favourites';
 import { playbackHaptic } from '../lib/playbackHaptics';
-import { loadFolderSettings, type PlaybackFit } from '../lib/viewPreference';
+
+function isPortraitVideo(video: Asset | undefined) {
+  return !!video && video.width > 0 && video.height > video.width;
+}
 
 export default function PlayerScreen() {
+  const { hideControls, setHideControls } = usePlaybackPreferences();
   const [session] = useState(getPlayerSession);
   const [videos, setVideos] = useState<Asset[]>(() => session?.videos ?? []);
   const [totalCount, setTotalCount] = useState(() => session?.totalCount ?? 0);
@@ -29,9 +35,9 @@ export default function PlayerScreen() {
   const [finishedIndex, setFinishedIndex] = useState<number | null>(null);
   const [swipeInProgress, setSwipeInProgress] = useState(false);
   const [savingFavourite, setSavingFavourite] = useState(false);
-  const [playbackFit, setPlaybackFit] = useState<PlaybackFit | null>(null);
   const favourites = useFavourites();
   const currentVideo = videos[current];
+  const controlsHidden = isPortraitVideo(currentVideo) && hideControls;
   const isFavourite = !!currentVideo && favourites.videos.some((video) => video.id === currentVideo.id);
   const cursor = useRef(session?.cursor);
   const skippedCount = useRef(session?.skippedCount ?? 0);
@@ -50,12 +56,6 @@ export default function PlayerScreen() {
   useEffect(() => {
     if (Platform.OS === 'android' && session) return limitThumbnailWorkDuringPlayback();
   }, [session]);
-
-  useEffect(() => {
-    let mounted = true;
-    void loadFolderSettings().then((settings) => { if (mounted) setPlaybackFit(settings.playbackFit); });
-    return () => { mounted = false; };
-  }, []);
 
   useEffect(() => () => {
     generation.current += 1;
@@ -180,8 +180,9 @@ export default function PlayerScreen() {
 
   return (
     <View style={styles.screen} onLayout={onLayout}>
+      {active && controlsHidden && <StatusBar style="light" hidden />}
       {!session || videos.length === 0 ? <View style={styles.message}><Text style={styles.messageText}>This video is no longer available. Go back and try again.</Text></View> :
-        height > 0 && playbackFit !== null && <FlatList
+        height > 0 && <FlatList
           ref={list}
           data={videos}
           scrollEnabled={!pinching}
@@ -189,7 +190,7 @@ export default function PlayerScreen() {
           onTouchMove={(event) => { if (event.nativeEvent.touches.length > 1) edgeTouch.current = null; }}
           onTouchEnd={onTouchEnd}
           onTouchCancel={() => { edgeTouch.current = null; }}
-          extraData={`${current}:${active}:${height}:${playbackFit}:${autoScroll}`}
+          extraData={`${current}:${active}:${height}:${autoScroll}:${hideControls}`}
           keyExtractor={(item) => item.id}
           initialScrollIndex={initialIndex}
           getItemLayout={(_, index) => ({ length: height, offset: height * index, index })}
@@ -208,21 +209,43 @@ export default function PlayerScreen() {
           maxToRenderPerBatch={3}
           renderItem={({ item, index }) => <View style={{ height }}>
             {index === current || (active && Math.abs(index - current) === 1)
-              ? <ReelVideo key={item.id} id={item.id} uri={item.uri} modified={item.modificationTime} current={index === current} active={active && index === current} bottomInset={insets.bottom} onPinchingChange={setPinching} isLandscape={item.height > 0 && item.width > item.height} contentFit={playbackFit === 'cover' && item.width > 0 && item.height > item.width ? 'cover' : 'contain'} autoScroll={autoScroll} onToggleAutoScroll={toggleAutoScroll} onPlaybackEnd={() => setFinishedIndex(index)} onReplay={() => setFinishedIndex(null)} />
+              ? <ReelVideo
+                  key={item.id}
+                  id={item.id}
+                  uri={item.uri}
+                  modified={item.modificationTime}
+                  current={index === current}
+                  active={active && index === current}
+                  bottomInset={insets.bottom}
+                  onPinchingChange={setPinching}
+                  isLandscape={item.height > 0 && item.width > item.height}
+                  controlsHidden={hideControls && isPortraitVideo(item)}
+                  onToggleControls={index === current && isPortraitVideo(item)
+                    ? () => setHideControls((value) => !value)
+                    : undefined}
+                  autoScroll={autoScroll}
+                  onToggleAutoScroll={toggleAutoScroll}
+                  onPlaybackEnd={() => setFinishedIndex(index)}
+                  onReplay={() => setFinishedIndex(null)}
+                />
               : <View style={styles.screen} />}
           </View>}
         />}
-      <Pressable accessibilityRole="button" accessibilityLabel="Back to folder" onPress={() => router.back()} style={[styles.close, { top: insets.top + 10 }]}><Text style={styles.closeText}>‹</Text></Pressable>
-      {currentVideo && <View pointerEvents="none" style={[styles.counter, { top: insets.top + 10 }]}>
-        <Text accessibilityLabel={`Video ${current + 1} of ${Math.max(totalCount, videos.length)}`} maxFontSizeMultiplier={1.5} style={styles.counterText}>
-          {current + 1} / {Math.max(totalCount, videos.length)}
-        </Text>
-      </View>}
-      {currentVideo && <Pressable accessibilityRole="button" accessibilityLabel={isFavourite ? 'Remove from favourites' : 'Add to favourites'} accessibilityState={{ selected: isFavourite, disabled: savingFavourite }} disabled={savingFavourite} onPress={onFavourite} style={[styles.favourite, { top: insets.top + 10 }]}><Text style={[styles.heart, isFavourite && styles.heartSelected]}>{isFavourite ? '♥' : '♡'}</Text></Pressable>}
-      {videos[current] && <Pressable accessibilityRole="button" accessibilityLabel="Video information" onPress={() => setInfoVisible(true)} style={[styles.info, { top: insets.top + 10 }]}><Text style={styles.infoText}>i</Text></Pressable>}
+      {!controlsHidden && (
+        <>
+          <Pressable accessibilityRole="button" accessibilityLabel="Back to folder" onPress={() => router.back()} style={[styles.close, { top: insets.top + 10 }]}><Text style={styles.closeText}>‹</Text></Pressable>
+          {currentVideo && <View pointerEvents="none" style={[styles.counter, { top: insets.top + 10 }]}>
+            <Text accessibilityLabel={`Video ${current + 1} of ${Math.max(totalCount, videos.length)}`} maxFontSizeMultiplier={1.5} style={styles.counterText}>
+              {current + 1} / {Math.max(totalCount, videos.length)}
+            </Text>
+          </View>}
+          {currentVideo && <Pressable accessibilityRole="button" accessibilityLabel={isFavourite ? 'Remove from favourites' : 'Add to favourites'} accessibilityState={{ selected: isFavourite, disabled: savingFavourite }} disabled={savingFavourite} onPress={onFavourite} style={[styles.favourite, { top: insets.top + 10 }]}><Text style={[styles.heart, isFavourite && styles.heartSelected]}>{isFavourite ? '♥' : '♡'}</Text></Pressable>}
+          {currentVideo && <Pressable accessibilityRole="button" accessibilityLabel="Video information" onPress={() => setInfoVisible(true)} style={[styles.info, { top: insets.top + 10 }]}><Text style={styles.infoText}>i</Text></Pressable>}
+          {loading && <View pointerEvents="none" style={[styles.notice, { bottom: insets.bottom + 8 }]}><Skeleton style={styles.loadingBar} /></View>}
+          {failed && <Pressable accessibilityRole="button" onPress={loadMore} style={[styles.notice, { bottom: insets.bottom + 8 }]}><Text style={styles.retry}>Couldn't load more videos. Tap to retry.</Text></Pressable>}
+        </>
+      )}
       <VideoInfoModal asset={videos[current]} visible={infoVisible} onClose={() => setInfoVisible(false)} />
-      {loading && <View pointerEvents="none" style={[styles.notice, { bottom: insets.bottom + 8 }]}><Skeleton style={styles.loadingBar} /></View>}
-      {failed && <Pressable accessibilityRole="button" onPress={loadMore} style={[styles.notice, { bottom: insets.bottom + 8 }]}><Text style={styles.retry}>Couldn't load more videos. Tap to retry.</Text></Pressable>}
     </View>
   );
 }

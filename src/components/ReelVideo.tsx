@@ -6,13 +6,16 @@ import { Alert, Animated, Platform, Pressable, StyleSheet, Text, View, type Gest
 import { Skeleton } from './Skeleton';
 import { FolderThumbnail } from './FolderThumbnail';
 import { PlaybackProgress } from './PlaybackProgress';
-import type { PlaybackFit } from '../lib/viewPreference';
+import { usePlaybackPreferences } from './PlaybackPreferences';
 import { playbackHaptic } from '../lib/playbackHaptics';
 import { PlaybackSpeedSheet, type PlaybackSpeed } from './PlaybackSpeedSheet';
 
-type Props = { id: string; uri: string; modified: number; current: boolean; active: boolean; bottomInset: number; onPinchingChange: (pinching: boolean) => void; isLandscape: boolean; contentFit: PlaybackFit; autoScroll: boolean; onToggleAutoScroll: () => void; onPlaybackEnd: () => void; onReplay: () => void };
+type Props = { id: string; uri: string; modified: number; current: boolean; active: boolean; bottomInset: number; onPinchingChange: (pinching: boolean) => void; isLandscape: boolean; controlsHidden: boolean; onToggleControls?: () => void; autoScroll: boolean; onToggleAutoScroll: () => void; onPlaybackEnd: () => void; onReplay: () => void };
 
-export function ReelVideo({ id, uri, modified, current, active, bottomInset, onPinchingChange, isLandscape, contentFit, autoScroll, onToggleAutoScroll, onPlaybackEnd, onReplay }: Props) {
+const fullscreenCorners = [0, 90, 180, 270];
+
+export function ReelVideo({ id, uri, modified, current, active, bottomInset, onPinchingChange, isLandscape, controlsHidden, onToggleControls, autoScroll, onToggleAutoScroll, onPlaybackEnd, onReplay }: Props) {
+  const { fullscreen, setFullscreen, muted, setMuted } = usePlaybackPreferences();
   const [paused, setPaused] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [retryFailed, setRetryFailed] = useState(false);
@@ -22,10 +25,9 @@ export function ReelVideo({ id, uri, modified, current, active, bottomInset, onP
   const [speedSheetVisible, setSpeedSheetVisible] = useState(false);
   const [finished, setFinished] = useState(false);
   const notifiedEnd = useRef(false);
-  const [fitOverride, setFitOverride] = useState<PlaybackFit | null>(null);
-  const videoFit = isLandscape ? 'contain' : (fitOverride ?? contentFit);
+  const videoFit = !isLandscape && (fullscreen || controlsHidden) ? 'cover' : 'contain';
   const [nativeFullscreen, setNativeFullscreen] = useState(false);
-  const fullscreenRequested = useRef(false);
+  const nativeFullscreenOpen = useRef(false);
   const videoView = useRef<VideoView>(null);
   const mounted = useRef(true);
   const speedHeld = useRef(false);
@@ -58,10 +60,18 @@ export function ReelVideo({ id, uri, modified, current, active, bottomInset, onP
   });
   const { status } = useEvent(player, 'statusChange', { status: player.status });
 
+  const rewindFinishedVideo = useCallback(() => {
+    player.currentTime = 0;
+    notifiedEnd.current = false;
+    setFinished(false);
+    onReplay();
+  }, [onReplay, player]);
+
   useEffect(() => { player.loop = nativeFullscreen || !autoScroll; }, [autoScroll, nativeFullscreen, player]);
+  useEffect(() => { player.muted = muted; }, [muted, player]);
 
   useEventListener(player, 'playToEnd', () => {
-    if (!current || !autoScroll || nativeFullscreen || fullscreenRequested.current) return;
+    if (!current || !autoScroll || nativeFullscreenOpen.current) return;
     if (speedHeld.current) {
       speedHeld.current = false;
       player.playbackRate = selectedSpeed.current;
@@ -72,37 +82,35 @@ export function ReelVideo({ id, uri, modified, current, active, bottomInset, onP
   });
 
   useEffect(() => {
-    if (active && autoScroll && finished && !speedSheetVisible && !nativeFullscreen && !fullscreenRequested.current && !notifiedEnd.current) {
-      notifiedEnd.current = true;
-      onPlaybackEnd();
-    }
-  }, [active, autoScroll, finished, nativeFullscreen, onPlaybackEnd, speedSheetVisible]);
-
-  useEffect(() => {
     // Android opens a separate Activity for fullscreen, so the reel screen can become inactive.
     if (nativeFullscreen) return;
     if (active && !paused) player.play();
     else player.pause();
   }, [active, nativeFullscreen, paused, player]);
 
-  const enterLandscape = useCallback(() => {
-    if (!fullscreenRequested.current) return;
-    fullscreenRequested.current = false;
+  useEffect(() => {
     const view = videoView.current;
-    if (!active || !current || !view) return;
+    if (!fullscreen || !isLandscape || !active || !view || nativeFullscreenOpen.current || status === 'error' || retryFailed) return;
+    nativeFullscreenOpen.current = true;
+    if (finished) rewindFinishedVideo();
     setNativeFullscreen(true);
     void view.enterFullscreen().catch(() => {
-      if (!mounted.current) return;
+      if (!mounted.current || !nativeFullscreenOpen.current) return;
+      nativeFullscreenOpen.current = false;
       setNativeFullscreen(false);
-      if (isCurrent.current) Alert.alert('Could not open full screen', 'You can keep watching in the current player.');
+      if (isCurrent.current) {
+        setFullscreen(false);
+        Alert.alert('Could not open full screen', 'You can keep watching in Fit mode.');
+      }
     });
-  }, [active, current]);
+  }, [active, finished, fullscreen, isLandscape, retryFailed, rewindFinishedVideo, setFullscreen, status]);
 
   useEffect(() => {
-    if (Platform.OS === 'ios' || speedSheetVisible || !fullscreenRequested.current) return;
-    const frame = requestAnimationFrame(enterLandscape);
-    return () => cancelAnimationFrame(frame);
-  }, [enterLandscape, speedSheetVisible]);
+    if (active && autoScroll && finished && !speedSheetVisible && !nativeFullscreen && !nativeFullscreenOpen.current && !notifiedEnd.current) {
+      notifiedEnd.current = true;
+      onPlaybackEnd();
+    }
+  }, [active, autoScroll, finished, nativeFullscreen, onPlaybackEnd, speedSheetVisible]);
 
   useEffect(() => {
     if (!active && speedHeld.current) {
@@ -171,11 +179,10 @@ export function ReelVideo({ id, uri, modified, current, active, bottomInset, onP
       player.playbackRate = 1;
       setSpeed(1);
       setSpeedSheetVisible(false);
-      fullscreenRequested.current = false;
+      nativeFullscreenOpen.current = false;
       setNativeFullscreen(false);
       setFinished(false);
       notifiedEnd.current = false;
-      setFitOverride(null);
       setPaused(false);
       setRetrying(false);
       setRetryFailed(false);
@@ -241,13 +248,6 @@ export function ReelVideo({ id, uri, modified, current, active, bottomInset, onP
     setSpeedSheetVisible(false);
   };
 
-  const rewindFinishedVideo = () => {
-    player.currentTime = 0;
-    notifiedEnd.current = false;
-    setFinished(false);
-    onReplay();
-  };
-
   const togglePlayback = () => {
     if (suppressPress.current) return;
     if (finished) rewindFinishedVideo();
@@ -262,16 +262,22 @@ export function ReelVideo({ id, uri, modified, current, active, bottomInset, onP
     onToggleAutoScroll();
   };
 
-  const requestLandscape = () => {
-    if (finished) rewindFinishedVideo();
-    fullscreenRequested.current = true;
-    setSpeedSheetVisible(false);
+  const toggleFullscreen = () => {
+    if (!active || nativeFullscreenOpen.current) return;
+    playbackHaptic();
+    setFullscreen((value) => !value);
   };
 
   const exitLandscape = () => {
+    if (!nativeFullscreenOpen.current) return;
+    nativeFullscreenOpen.current = false;
+    setFullscreen(false);
     if (player.status === 'readyToPlay') setPaused(!player.playing);
     setNativeFullscreen(false);
   };
+
+  const progressBottom = Math.max(bottomInset, 8);
+  const controlsBottom = progressBottom + 11;
 
   return (
     <View style={styles.container} onLayout={(event) => { bounds.current = event.nativeEvent.layout; }}
@@ -284,19 +290,85 @@ export function ReelVideo({ id, uri, modified, current, active, bottomInset, onP
         {current && <VideoView ref={videoView} player={player} nativeControls={false} fullscreenOptions={isLandscape ? { enable: true, orientation: 'landscape' } : { enable: false }} onFullscreenExit={isLandscape ? exitLandscape : undefined} contentFit={videoFit} surfaceType="textureView" onFirstFrameRender={() => { if (isCurrent.current) setFirstFrameRendered(true); }} style={StyleSheet.absoluteFill} />}
         {(!current || !firstFrameRendered) && <View pointerEvents="none" style={StyleSheet.absoluteFill}><FolderThumbnail id={id} uri={uri} modified={modified} visible={active || !current} contentFit={videoFit} /></View>}
       </Animated.View>
-      {current && (status === 'loading' || status === 'idle') && <View pointerEvents="none" style={styles.loading}><Skeleton style={styles.loadingBar} /></View>}
+      {current && !controlsHidden && (status === 'loading' || status === 'idle') && <View pointerEvents="none" style={styles.loading}><Skeleton style={styles.loadingBar} /></View>}
       {current && (status === 'error' || retryFailed) ? <View style={styles.error}><Text style={styles.errorTitle}>Can't play this video</Text><Text style={styles.errorText}>It may have been moved, deleted, or use an unsupported format. Swipe to continue.</Text><Pressable accessibilityRole="button" onPress={retry} disabled={retrying} style={styles.retry}><Text style={styles.retryText}>{retrying ? 'Trying…' : 'Try again'}</Text></Pressable></View> : current ?
         <Pressable accessibilityRole="button" accessibilityLabel={paused ? 'Play video' : 'Pause video'} accessibilityHint="Hold the left side for playback options or the right side for double speed" delayLongPress={250} onPressIn={(event) => { suppressPress.current = false; holdOnRight.current = bounds.current.width > 0 && event.nativeEvent.locationX >= bounds.current.width / 2; }} onLongPress={startSpeedHold} onPressOut={endSpeedHold} onPress={togglePlayback} style={StyleSheet.absoluteFill}>
-          {paused && !speeding && <View pointerEvents="none" style={styles.pauseOverlay}><Text style={styles.playIcon}>▶</Text></View>}
+          {paused && !speeding && !controlsHidden && <View pointerEvents="none" style={styles.pauseOverlay}><Text style={styles.playIcon}>▶</Text></View>}
         </Pressable> : null}
-      {current && speeding && <View pointerEvents="none" style={[styles.speedBadge, { bottom: Math.max(bottomInset, 8) + 22 }]}><Text style={styles.speedText}>2× speed</Text></View>}
-      {current && status !== 'error' && !retryFailed && <PlaybackProgress player={player} bottom={Math.max(bottomInset, 8)} active={active && !nativeFullscreen} />}
-      {current && <PlaybackSpeedSheet visible={speedSheetVisible} speed={speed} bottomInset={bottomInset} fullScreen={videoFit === 'cover'} onToggleFullScreen={() => setFitOverride(videoFit === 'cover' ? 'contain' : 'cover')} onOpenLandscape={isLandscape ? requestLandscape : undefined} onDismiss={Platform.OS === 'ios' ? enterLandscape : undefined} autoScroll={autoScroll} onToggleAutoScroll={toggleAutoScroll} onSelect={selectSpeed} onClose={() => setSpeedSheetVisible(false)} />}
+      {current && speeding && !controlsHidden && <View pointerEvents="none" style={[styles.speedBadge, { bottom: Math.max(bottomInset, 8) + 22 }]}><Text style={styles.speedText}>2× speed</Text></View>}
+      {current && !controlsHidden && status !== 'error' && !retryFailed && (
+        <>
+          <PlaybackProgress player={player} bottom={progressBottom} active={active && !nativeFullscreen} />
+          {!nativeFullscreen && (
+            <View pointerEvents="box-none" style={[styles.controls, { bottom: controlsBottom }]}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={muted ? 'Unmute video' : 'Mute video'}
+                onPress={() => {
+                  if (!active) return;
+                  playbackHaptic();
+                  setMuted((value) => !value);
+                }}
+                style={({ pressed }) => [styles.control, pressed && styles.controlPressed]}
+              >
+                <View pointerEvents="none" style={styles.controlBackground}>
+                  <View style={styles.speakerIcon}>
+                    <View style={styles.speakerBody} />
+                    <View style={styles.speakerCone} />
+                    {muted ? (
+                      <>
+                        <View style={[styles.muteStroke, { transform: [{ rotate: '45deg' }] }]} />
+                        <View style={[styles.muteStroke, { transform: [{ rotate: '-45deg' }] }]} />
+                      </>
+                    ) : <View style={styles.soundWave} />}
+                  </View>
+                </View>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={fullscreen ? 'Exit full screen' : 'Enter full screen'}
+                onPress={toggleFullscreen}
+                style={({ pressed }) => [styles.control, pressed && styles.controlPressed]}
+              >
+                <View pointerEvents="none" style={styles.controlBackground}>
+                  <View style={styles.fullscreenIcon}>
+                    {fullscreenCorners.map((angle, index) => (
+                      <View
+                        key={angle}
+                        style={[
+                          styles.fullscreenCorner,
+                          {
+                            left: index === 0 || index === 3 ? 0 : 9,
+                            top: index < 2 ? 0 : 9,
+                            transform: [{ rotate: `${angle + (fullscreen ? 180 : 0)}deg` }],
+                          },
+                        ]}
+                      />
+                    ))}
+                  </View>
+                </View>
+              </Pressable>
+            </View>
+          )}
+        </>
+      )}
+      {current && <PlaybackSpeedSheet visible={speedSheetVisible} speed={speed} bottomInset={bottomInset} autoScroll={autoScroll} onToggleAutoScroll={toggleAutoScroll} controlsHidden={controlsHidden} onToggleControls={onToggleControls} onSelect={selectSpeed} onClose={() => setSpeedSheetVisible(false)} />}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  controls: { position: 'absolute', right: 10, flexDirection: 'row', gap: 2 },
+  control: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  controlBackground: { width: 35, height: 35, borderRadius: 17.5, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(24, 23, 32, 0.58)' },
+  controlPressed: { opacity: 0.7 },
+  speakerIcon: { width: 16, height: 14, justifyContent: 'center' },
+  speakerBody: { width: 5, height: 6, borderRadius: 1, backgroundColor: '#F5EEFF' },
+  speakerCone: { position: 'absolute', left: 3, borderRightWidth: 6, borderTopWidth: 6, borderBottomWidth: 6, borderRightColor: '#F5EEFF', borderTopColor: 'transparent', borderBottomColor: 'transparent' },
+  soundWave: { position: 'absolute', right: 0, width: 5, height: 10, borderRightWidth: 1.5, borderTopRightRadius: 5, borderBottomRightRadius: 5, borderColor: '#F5EEFF' },
+  muteStroke: { position: 'absolute', right: 0, width: 6, height: 1.5, borderRadius: 1, backgroundColor: '#F5EEFF' },
+  fullscreenIcon: { width: 14, height: 14 },
+  fullscreenCorner: { position: 'absolute', width: 5, height: 5, borderTopWidth: 1.5, borderLeftWidth: 1.5, borderColor: '#F5EEFF' },
   container: { flex: 1, backgroundColor: '#000', overflow: 'hidden' }, loading: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' }, loadingBar: { width: 70, height: 5, borderRadius: 4 },
   pauseOverlay: { flex: 1, justifyContent: 'center', alignItems: 'center' }, playIcon: { color: '#FFF', backgroundColor: 'rgba(0,0,0,0.55)', overflow: 'hidden', fontSize: 26, paddingVertical: 15, paddingHorizontal: 20, borderRadius: 38 },
   speedBadge: { position: 'absolute', alignSelf: 'center', backgroundColor: 'rgba(24, 23, 32, 0.85)', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 7 }, speedText: { color: '#F5EEFF', fontWeight: '700', fontSize: 13 },
